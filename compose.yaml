@@ -1,0 +1,61 @@
+name: energy-hdfs
+
+x-hadoop: &hadoop
+  image: energy-hadoop:3.4.1
+  environment:
+    HADOOP_HEAPSIZE_MAX: "384"
+    HADOOP_CLIENT_OPTS: "-Xmx192m"
+  mem_limit: 1g
+  cpus: 1
+  stop_grace_period: 30s
+
+x-worker: &worker
+  <<: *hadoop
+  pull_policy: never
+  depends_on:
+    namenode:
+      condition: service_healthy
+  command: ["datanode"]
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://localhost:9864/jmx?qry=Hadoop:service=DataNode,name=DataNodeInfo"]
+    interval: 10s
+    timeout: 5s
+    retries: 12
+
+services:
+  namenode:
+    <<: *hadoop
+    build: ./infrastructure/hadoop
+    hostname: namenode
+    command: ["namenode"]
+    volumes:
+      - metadata:/data
+    ports:
+      - "127.0.0.1:9870:9870"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "true > /dev/tcp/namenode/8020 && curl -fsS -o /dev/null http://namenode:9870/"]
+      interval: 5s
+      timeout: 4s
+      retries: 18
+
+  datanode1:
+    <<: *worker
+    hostname: datanode1
+    volumes:
+      - blocks1:/data
+  datanode2:
+    <<: *worker
+    hostname: datanode2
+    volumes:
+      - blocks2:/data
+  datanode3:
+    <<: *worker
+    hostname: datanode3
+    volumes:
+      - blocks3:/data
+
+volumes:
+  metadata:
+  blocks1:
+  blocks2:
+  blocks3:
