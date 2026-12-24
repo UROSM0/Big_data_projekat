@@ -1,0 +1,7 @@
+aggregation,period,expected_hours,Zgrada_A_kWh,Zgrada_A_count,Zgrada_B_kWh,Zgrada_B_count
+daily,2016-01-30,24,0,1,,0
+daily,2016-01-31,24,4,2,10,5
+daily,2016-02-01,24,24,24,300,24
+daily,2016-02-02,24,5,2,,0
+monthly,2016-01,48,4,3,10,5
+monthly,2016-02,48,29,26,300,24
