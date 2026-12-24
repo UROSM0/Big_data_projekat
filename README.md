@@ -2,7 +2,7 @@
 
 Cilj projekta je poređenje dnevne i mesečne potrošnje dve zgrade na osnovu satnih merenja iz skupa [BDG2](https://github.com/buds-lab/building-data-genome-project-2).
 
-**Faza 5** dodaje dnevno i mesečno poređenje preko REST API-ja. Spring Boot koristi Hadoop Java klijent 3.4.1 za rad sa datotekama i Spark SQL 3.5.10 za analizu. React za sada proverava samo dostupnost servera preko `GET /api/health`.
+**Faza 6** povezuje React prikaz „Datoteke“ sa Spring Boot API-jem. Spring Boot koristi Hadoop Java klijent 3.4.1 za rad sa datotekama i Spark SQL 3.5.10 za analizu. U pregledaču su dostupni učitavanje CSV-a i izbor zgrada. Poređenje po datumima trenutno se pokreće preko REST API-ja.
 
 ## Pokretanje na Windowsu
 
@@ -149,7 +149,13 @@ npm.cmd run build
 npm.cmd run dev
 ```
 
-Otvori [aplikaciju](http://127.0.0.1:5173). Kada oba procesa rade, očekivana poruka je „API je dostupan“. Za direktnu proveru otvori [API](http://127.0.0.1:8080/api/health). Zaustavi Vite pomoću `Ctrl+C`.
+Otvori [Datoteke](http://127.0.0.1:5173/#datoteke). Vite prosleđuje zahteve sa putanje `/api` na port 8080. Pokreni profil `app` pre provere. Zaustavi Vite pomoću `Ctrl+C` u njegovom terminalu.
+
+1. Klikni na **Izaberi CSV** ili prevuci [test-upload.csv](data/sample/test-upload.csv) na označeno polje. To je sintetički primer sa tri zgrade i četiri satna reda na prelazu između januara i februara 2016.
+2. Proveri naziv i veličinu. Klikni na **Učitaj u HDFS**. Pregledač šalje fajl kao multipart bez parsiranja satnih vrednosti. Posle uspešnog upisa lista se automatski osvežava.
+3. Tabela prikazuje naziv, logičku veličinu bez replika i vreme učitavanja u lokalnoj zoni pregledača. Oznaka „HDFS povezan“ znači da je poslednji zahtev za listu uspeo. Dugme **Osveži** ponavlja proveru.
+4. Klikni na naziv ili **Analiza**. Aplikacija dobija identifikatore iz zaglavlja. Ako izabereš zgradu koja je već u drugom polju, zgrade zamene mesta. Vrati se preko **Datoteke**.
+5. Ponovno slanje istog naziva prikazuje grešku i čuva postojeću datoteku. Za ponavljanje demonstracije uspešnog upisa koristi kopiju sa novim nazivom, na primer `demo-01.csv`.
 
 ## Priprema podataka BDG2
 
