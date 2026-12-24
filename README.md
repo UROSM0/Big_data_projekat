@@ -2,7 +2,7 @@
 
 Cilj projekta je poređenje dnevne i mesečne potrošnje dve zgrade na osnovu satnih merenja iz skupa [BDG2](https://github.com/buds-lab/building-data-genome-project-2).
 
-**Faza 3** dodaje pripremu podataka i referentne rezultate. HDFS klaster radi zasebno. Spring Boot i React još nisu povezani sa HDFS-om. Dugme „Proveri ponovo“ šalje zahtev na `GET /api/health` preko Vite proksija. Odgovor `{"status":"UP"}` potvrđuje samo dostupnost API-ja.
+**Faza 4** povezuje Spring Boot i HDFS pomoću Hadoop Java klijenta 3.4.1. CSV se učitava preko REST API-ja. React za sada proverava samo dostupnost servera preko `GET /api/health`. Spark i grafikon slede kasnije.
 
 ## Pokretanje na Windowsu
 
@@ -17,7 +17,50 @@ Set-Location Big_data_projekat
 
 Ako već imaš lokalni projekat, počni u njegovom korenskom folderu.
 
-### Pokretanje i provera HDFS-a
+### Pokretanje backenda i HDFS-a
+
+Zaustavi lokalnu instancu iz IntelliJ-a ako koristi port 8080. U PowerShell-u iz korena projekta pokreni
+
+```powershell
+Push-Location backend
+.\mvnw.cmd clean verify
+Pop-Location
+docker compose --profile app up -d --build --wait --wait-timeout 180
+docker compose --profile app ps
+```
+
+Nastavi sa Docker komandom tek kada Maven prijavi BUILD SUCCESS. Posle promene Java koda ponovi build i Compose komandu. IntelliJ koristi za uređivanje i testove. Backend se izvršava u kontejneru kako bi video imena svih HDFS čvorova. Profil `app` dodaje backend sa limitom od 1536 MiB i dve procesorske niti. Za pauzu celog sistema koristi `docker compose --profile app stop`, za nastavak `docker compose --profile app up -d --wait`.
+
+### Provera API-ja bez frontenda
+
+Iz korena projekta pokreni sledeće komande. Za drugi POST prvo [pripremi BDG2 podskup](#priprema-podataka-bdg2).
+
+```powershell
+$api = 'http://127.0.0.1:8080/api/datasets'
+curl.exe -i -F "file=@data/sample/test-energy.csv;type=text/csv" $api
+curl.exe -i -F "file=@data/processed/bdg2-bear-50.csv;type=text/csv" $api
+Invoke-RestMethod $api | Format-Table
+Invoke-RestMethod "$api/test-energy.csv/buildings"
+(Invoke-RestMethod "$api/bdg2-bear-50.csv/buildings").Count
+docker compose exec -T namenode hdfs dfs -ls /energy/datasets
+docker compose exec -T namenode hdfs fsck /energy/datasets -files -blocks -locations
+```
+
+U Postman-u za POST izaberi Body → form-data, ključ `file`, tip File i priloži CSV. Za GET zahteve možeš koristiti i pregledač.
+
+| Zahtev | Rezultat |
+|---|---|
+| `POST /api/datasets` | HTTP 201 i metapodaci sačuvane datoteke |
+| `GET /api/datasets` | Lista od najnovije do najstarije, sa poljima `id`, `name`, `sizeBytes` i `uploadedAt` (UTC) |
+| `GET /api/datasets/{id}/buildings` | ID-jevi iz zaglavlja izvornim redosledom, 2 za testni i 50 za BDG2 primer |
+
+Identifikator je naziv fajla sa ekstenzijom. Osnovni naziv počinje slovom ili cifrom, ima do 120 znakova i dopušta engleska slova, cifre, crticu i donju crtu. Isto ime vraća 409 bez prepisivanja. Isti sadržaj pod drugim imenom je zasebna datoteka. Neispravan unos vraća 400, nepoznat fajl 404, prekoračenje veličine 413, a greška pristupa HDFS-u 503.
+
+Prihvata se UTF-8 CSV do 32 MiB, sa zarezom, bez navodnika, do 65.536 znakova po redu. Zaglavlje čine `timestamp` i 2–2.000 jedinstvenih ID-jeva do 100 znakova (engleska slova, cifre, donja crta i crtica). Svaki red mora imati isti broj polja i ispravnu oznaku punog sata. Prazna i neispravna očitavanja i duplikati ostaju za obradu u Spark-u. Za učitavanje koristi pripremljeni podskup jer je originalni BDG2 veći od limita.
+
+Spring privremeno smešta multipart sadržaj na disk. Backend proverava CSV red po red, pa prenosi izvorne bajtove u privremeni HDFS fajl. Tek posle uspešnog zatvaranja preimenuje ga u konačan naziv. Direktorijum `/energy/datasets` podešava se kroz `app.hdfs.directory`. Za pregled otvori [NameNode](http://127.0.0.1:9870) i izaberi Utilities → Browse the file system.
+
+### Zasebna provera HDFS-a bez backenda
 
 Sve komande pokreni iz foldera sa datotekom `compose.yaml`. Bash skripte se izvršavaju unutar kontejnera.
 
@@ -57,24 +100,7 @@ Za pauzu koristi `docker compose stop`, a za nastavak `docker compose up -d --wa
 
 Slika je zasnovana na Apache Hadoop 3.4.1. Svaki od četiri kontejnera ima limit od 1 GiB i jednog CPU jezgra. NameNode prima zahteve na `hdfs://namenode:8020`, a klijenti pristupaju blokovima preko imena `datanode1`, `datanode2` i `datanode3` na portu 9866 u mreži `energy-hdfs_default`. Windowsu je izložen samo lokalni veb-interfejs na portu 9870. Klaster je namenjen razvoju na jednom računaru. Otkaz laptopa zaustavlja sve čvorove.
 
-### Pokretanje aplikacija
-
-Otvori dva PowerShell terminala u korenu projekta.
-
-### Backend u prvom terminalu
-
-```powershell
-Set-Location backend
-& "$env:JAVA_HOME\bin\javac.exe" -version
-.\mvnw.cmd clean verify
-& "$env:JAVA_HOME\bin\java.exe" -jar target\energy-backend-0.1.0.jar
-```
-
-Kompajler treba da prijavi verziju 17. Ako je terminal otvoren pre promene korisničke promenljive, osveži je komandom `$env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')`.
-
-Za razvoj u IntelliJ IDEA otvori `backend/pom.xml` kao Maven projekat, izaberi JDK 17 kao Project SDK i pokreni klasu `EnergyApplication`. Koristi samo jedan način pokretanja da bi port 8080 bio slobodan.
-
-### Frontend u drugom terminalu
+### Pokretanje frontenda
 
 Otvori folder `frontend` u VS Code-u. Sledeće komande polaze iz korena repozitorijuma.
 
@@ -85,7 +111,7 @@ npm.cmd run build
 npm.cmd run dev
 ```
 
-Otvori [aplikaciju](http://127.0.0.1:5173). Kada oba procesa rade, očekivana poruka je „API je dostupan“. Za direktnu proveru otvori [API](http://127.0.0.1:8080/api/health). Zaustavi backend i klikni na „Proveri ponovo“ da vidiš poruku o prekidu veze. Zaustavi procese u terminalima pomoću `Ctrl+C`.
+Otvori [aplikaciju](http://127.0.0.1:5173). Kada oba procesa rade, očekivana poruka je „API je dostupan“. Za direktnu proveru otvori [API](http://127.0.0.1:8080/api/health). Zaustavi Vite pomoću `Ctrl+C`.
 
 ## Priprema podataka BDG2
 
