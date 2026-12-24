@@ -2,7 +2,7 @@
 
 Cilj projekta je poređenje dnevne i mesečne potrošnje dve zgrade na osnovu satnih merenja iz skupa [BDG2](https://github.com/buds-lab/building-data-genome-project-2).
 
-**Faza 6** povezuje React prikaz „Datoteke“ sa Spring Boot API-jem. Spring Boot koristi Hadoop Java klijent 3.4.1 za rad sa datotekama i Spark SQL 3.5.10 za analizu. U pregledaču su dostupni učitavanje CSV-a i izbor zgrada. Poređenje po datumima trenutno se pokreće preko REST API-ja.
+U prikazu **Datoteke** korisnik učitava CSV u HDFS preko Spring Boot API-ja i Hadoop Java klijenta 3.4.1. U prikazu **Analiza potrošnje** bira dve zgrade i period. Spark SQL 3.5.10 čita podatke iz HDFS-a, a React prikazuje dnevne ili mesečne zbirove na interaktivnom grafikonu pomoću biblioteke Recharts 3.11.3.
 
 ## Pokretanje na Windowsu
 
@@ -156,6 +156,16 @@ Otvori [Datoteke](http://127.0.0.1:5173/#datoteke). Vite prosleđuje zahteve sa 
 3. Tabela prikazuje naziv, logičku veličinu bez replika i vreme učitavanja u lokalnoj zoni pregledača. Oznaka „HDFS povezan“ znači da je poslednji zahtev za listu uspeo. Dugme **Osveži** ponavlja proveru.
 4. Klikni na naziv ili **Analiza**. Aplikacija dobija identifikatore iz zaglavlja. Ako izabereš zgradu koja je već u drugom polju, zgrade zamene mesta. Vrati se preko **Datoteke**.
 5. Ponovno slanje istog naziva prikazuje grešku i čuva postojeću datoteku. Za ponavljanje demonstracije uspešnog upisa koristi kopiju sa novim nazivom, na primer `demo-01.csv`.
+
+### Prvi grafikon u pregledaču
+
+1. U prikazu [Datoteke](http://127.0.0.1:5173/#datoteke) učitaj [test-energy.csv](data/sample/test-energy.csv) ako već nije na listi. Klikni na **Analiza** u njegovom redu.
+2. Ostavi `Zgrada_A` i `Zgrada_B`, period od 30. januara do 2. februara 2016. i **Dnevni** prikaz. Klikni na **Uporedi**. Oba datuma ulaze u obračun. Pri prvom zahtevu sačekaj pokretanje Spark sesije.
+3. Pređi mišem preko 30. januara. Za A treba da vidiš 0 kWh iz jednog očitavanja, za B „Nema podataka“. Prazan kružić označava nepotpun zbir, pun kružić kompletan period. Linija se prekida gde nedostaju sva merenja. Kod dužih serija grafikon izostavlja većinu punih kružića radi preglednosti.
+4. Izaberi **Mesečni** i ponovo klikni **Uporedi**. Otvori **Vrednosti po mesecima** ispod grafikona. Januar ima 4 i 10 kWh, februar 29 i 300 kWh. Svaki mesec obuhvata samo dva izabrana dana, odnosno 48 mogućih sati. Legenda iznad grafikona sabira prikazane vrednosti za ceo raspon i prikazuje broj validnih sati. Nepotpuni zbirovi mogu otežati poređenje.
+5. Za stvarne podatke izaberi `bdg2-bear-50.csv`, prve dve zgrade i **Mesečni** prikaz od 1. januara 2016. do 31. decembra 2017. Klikni **Uporedi**. Dobijaš 24 meseca. Za januar 2016. očekuj 21.273,5397 i 9.990,5663 kWh. Dnevni prikaz istog raspona sadrži 731 dan.
+
+Početni datumi za `test-energy.csv` i `test-upload.csv` pokrivaju testni prelaz meseca. Za ostale nazive forma predlaže ceo period BDG2. Za sopstveni CSV izaberi odgovarajuće datume. Promena parametara uklanja stari rezultat dok ponovo ne klikneš **Uporedi**.
 
 ## Priprema podataka BDG2
 

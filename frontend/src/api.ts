@@ -22,6 +22,31 @@ export const listDatasets = (signal: AbortSignal) => request<Dataset[]>('', { si
 export const listBuildings = (id: string, signal: AbortSignal) =>
   request<string[]>('/' + encodeURIComponent(id) + '/buildings', { signal })
 
+export type Comparison = {
+  buildingA: string
+  buildingB: string
+  start: string
+  end: string
+  aggregation: 'daily' | 'monthly'
+}
+
+export type Reading = {
+  building: string
+  kWh: number | null
+  validHours: number
+  incomplete: boolean
+}
+
+export type Period = {
+  period: string
+  expectedHours: number
+  first: Reading
+  second: Reading
+}
+
+export const consumption = (id: string, query: Comparison, signal: AbortSignal) =>
+  request<Period[]>('/' + encodeURIComponent(id) + '/consumption?' + new URLSearchParams(query), { signal })
+
 export function uploadDataset(file: File) {
   const body = new FormData()
   body.append('file', file)
