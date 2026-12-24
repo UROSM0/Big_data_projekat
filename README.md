@@ -2,7 +2,7 @@
 
 Cilj projekta je poređenje dnevne i mesečne potrošnje dve zgrade na osnovu satnih merenja iz skupa [BDG2](https://github.com/buds-lab/building-data-genome-project-2).
 
-**Faza 4** povezuje Spring Boot i HDFS pomoću Hadoop Java klijenta 3.4.1. CSV se učitava preko REST API-ja. React za sada proverava samo dostupnost servera preko `GET /api/health`. Spark i grafikon slede kasnije.
+**Faza 5** dodaje dnevno i mesečno poređenje preko REST API-ja. Spring Boot koristi Hadoop Java klijent 3.4.1 za rad sa datotekama i Spark SQL 3.5.10 za analizu. React za sada proverava samo dostupnost servera preko `GET /api/health`.
 
 ## Pokretanje na Windowsu
 
@@ -29,7 +29,7 @@ docker compose --profile app up -d --build --wait --wait-timeout 180
 docker compose --profile app ps
 ```
 
-Nastavi sa Docker komandom tek kada Maven prijavi BUILD SUCCESS. Posle promene Java koda ponovi build i Compose komandu. IntelliJ koristi za uređivanje i testove. Backend se izvršava u kontejneru kako bi video imena svih HDFS čvorova. Profil `app` dodaje backend sa limitom od 1536 MiB i dve procesorske niti. Za pauzu celog sistema koristi `docker compose --profile app stop`, za nastavak `docker compose --profile app up -d --wait`.
+Nastavi sa Docker komandom tek kada Maven prijavi BUILD SUCCESS. Posle promene Java koda ponovi build i Compose komandu. IntelliJ koristi za uređivanje i testove. Backend se izvršava u kontejneru kako bi video imena svih HDFS čvorova. Profil `app` dodaje backend sa limitom od 3 GiB i dva CPU jezgra. JVM koristi najviše 1536 MiB za heap. Za pauzu celog sistema koristi `docker compose --profile app stop`, za nastavak `docker compose --profile app up -d --wait`.
 
 ### Provera API-ja bez frontenda
 
@@ -59,6 +59,44 @@ Identifikator je naziv fajla sa ekstenzijom. Osnovni naziv počinje slovom ili c
 Prihvata se UTF-8 CSV do 32 MiB, sa zarezom, bez navodnika, do 65.536 znakova po redu. Zaglavlje čine `timestamp` i 2–2.000 jedinstvenih ID-jeva do 100 znakova (engleska slova, cifre, donja crta i crtica). Svaki red mora imati isti broj polja i ispravnu oznaku punog sata. Prazna i neispravna očitavanja i duplikati ostaju za obradu u Spark-u. Za učitavanje koristi pripremljeni podskup jer je originalni BDG2 veći od limita.
 
 Spring privremeno smešta multipart sadržaj na disk. Backend proverava CSV red po red, pa prenosi izvorne bajtove u privremeni HDFS fajl. Tek posle uspešnog zatvaranja preimenuje ga u konačan naziv. Direktorijum `/energy/datasets` podešava se kroz `app.hdfs.directory`. Za pregled otvori [NameNode](http://127.0.0.1:9870) i izaberi Utilities → Browse the file system.
+
+### Spark analiza preko REST API-ja
+
+Posle učitavanja pozovi `GET /api/datasets/{id}/consumption`. Ako su datoteke već na listi, preskoči ponovni POST. Prvi zahtev pokreće Spark sesiju pa može trajati duže od narednih.
+
+```powershell
+$api = 'http://127.0.0.1:8080/api/datasets'
+$sample = "$api/test-energy.csv/consumption?buildingA=Zgrada_A&buildingB=Zgrada_B&start=2016-01-30&end=2016-02-02"
+Invoke-RestMethod "$sample&aggregation=daily" | ConvertTo-Json -Depth 5
+Invoke-RestMethod "$sample&aggregation=monthly" | ConvertTo-Json -Depth 5
+$real = "$api/bdg2-bear-50.csv/consumption?buildingA=Bear_public_Orville&buildingB=Bear_education_Lidia&start=2016-01-01&end=2017-12-31"
+Invoke-RestMethod "$real&aggregation=monthly" | ConvertTo-Json -Depth 5
+```
+
+Obavezni su različiti ID-jevi `buildingA` i `buildingB` iz zaglavlja, datumi `start` i `end` u formatu `yyyy-MM-dd` i `aggregation=daily` ili `aggregation=monthly`. Oba datuma su uključena. Jedan zahtev može obuhvatiti od 1 do 731 dana, dovoljno za ceo skup. Datumi van pokrivenosti CSV-a daju periode bez merenja.
+
+Rezultat je rastući niz perioda. Prvi element testnog dnevnog upita pokazuje nultu potrošnju za A i odsustvo podataka za B.
+
+```json
+{
+  "period": "2016-01-30",
+  "expectedHours": 24,
+  "first": {"building": "Zgrada_A", "kWh": 0, "validHours": 1, "incomplete": true},
+  "second": {"building": "Zgrada_B", "kWh": null, "validHours": 0, "incomplete": true}
+}
+```
+
+Za mesečni prikaz oznaka je `yyyy-MM`. Broj očekivanih sati i zbir odnose se samo na dane u preseku meseca i traženog raspona. API vraća 400 za neispravne parametre, 404 za nepostojeći CSV, 429 ako je analiza već u toku, 503 za neuspešan pristup zaglavlju na HDFS-u i 500 za grešku tokom Spark obrade.
+
+### Ponovljiva provera analize
+
+Maven testovi proveravaju validaciju i formiranje vremenske serije bez pokretanja klastera. Za proveru stvarnog toka pokreni sledeću komandu iz korena projekta dok radi profil `app`. Oba CSV-a moraju biti učitana pod izvornim imenima, a BDG2 podskup mora biti i u lokalnom direktorijumu `data/processed`.
+
+```powershell
+node scripts/check-consumption.mjs
+```
+
+Skripta poredi API sa `data/sample/expected.csv`, proverava prazan dan i šest pogrešnih zahteva. Zatim nezavisno čita lokalni BDG2 red po red i računa zbirove za prve dve zgrade. Za 731 dan i 24 meseca proverava redosled, identifikatore, očekivane i validne sate, nepotpunost i kWh uz apsolutnu toleranciju od 0,0000001 kWh. Poređenje koristi lokalni referentni CSV samo u skripti. Backend učitava merenja iz HDFS-a.
 
 ### Zasebna provera HDFS-a bez backenda
 
@@ -149,7 +187,7 @@ Očekivani SHA-256 podskupa sa LF krajevima redova je `2F104EA2362D69597CE86A525
 
 ## Sintetički primer i referentni rezultati
 
-[Testni CSV](data/sample/test-energy.csv) je ručno konstruisan za proveru buduće Spark obrade. [Očekivani rezultati](data/sample/expected.csv) važe za **30. januar – 2. februar 2016. uključivo**. Poslednji red od 3. februara proverava gornju granicu. Komanda `node scripts/check-sample.mjs` nezavisno izračunava rezultate malog primera i poredi ih sa očekivanim.
+[Testni CSV](data/sample/test-energy.csv) je ručno konstruisan za proveru Spark obrade. [Očekivani rezultati](data/sample/expected.csv) važe za **30. januar – 2. februar 2016. uključivo**. Poslednji red od 3. februara proverava gornju granicu. Komanda `node scripts/check-sample.mjs` nezavisno izračunava rezultate malog primera i poredi ih sa očekivanim.
 
 Prazne, nenumeričke i negativne vrednosti izostavljamo. Nula je validna. Za svaku zgradu i sat posmatramo različite validne numeričke vrednosti. Jednu vrednost računamo jednom čak i kada se ponavlja. Ako postoje različite validne vrednosti, izostavljamo sporni sat samo za tu zgradu. Na primer, 31. januara u 04 h vrednosti 6 i 7 za A su konflikt, a dve dvojke za B daju 2 kWh ukupno.
 
@@ -162,7 +200,7 @@ Prazne, nenumeričke i negativne vrednosti izostavljamo. Nula je validna. Za sva
 | Januar, izabrani dani | 48 | 4 | 3 | 10 | 5 |
 | Februar, izabrani dani | 48 | 29 | 26 | 300 | 24 |
 
-Manje validnih sati od očekivanog znači nepotpun period. Crta označava odsustvo očitavanja, odnosno `null` u budućem API-ju. Mesečni zbir uključuje samo izabrane dane.
+Manje validnih sati od očekivanog znači nepotpun period. Crta označava odsustvo očitavanja, odnosno `null` u API odgovoru. Mesečni zbir uključuje samo izabrane dane.
 
 ### Nezavisna provera u Excelu
 
@@ -171,6 +209,11 @@ Manje validnih sati od očekivanog znači nepotpun period. Crta označava odsust
 3. Za 31. januar proveri `=SUM(B3:B9)` i `=COUNT(B3:B9)`, pa ponovi za C. Za januar u izabranom periodu koristi redove 2–9, za 1. februar 10–33, za 2. februar 34–35 i za izabrani deo februara 10–35. Ako je COUNT nula, prikaži prazno polje čak i kada SUM daje nulu. Red 36 je van perioda.
 4. Za stvarnu proveru uvezi podskup na isti način. Kolone B i C su `Bear_public_Orville` i `Bear_education_Lidia`. Za 1. januar 2016. saberi redove 2–25, a za 2. januar 26–49. Zaokruženo na četiri decimale očekuj 300,5108 i 189,5000 kWh prvog dana, zatim 302,5000 i 198,2500 kWh drugog dana. Svaka grupa ima 24 očitavanja.
 
-## Planirana arhitektura
+## Arhitektura obrade
 
-React šalje CSV Spring Boot aplikaciji, koja ga preko Hadoop Java API-ja upisuje u HDFS. Jedan NameNode upravlja metapodacima, a tri DataNode kontejnera čuvaju blokove. Spark SQL će čitati iz HDFS-a i lokalno obrađivati podatke na istom računaru. Pregledač će dobijati samo agregate za izabrane zgrade i period.
+NameNode upravlja metapodacima, a tri DataNode kontejnera čuvaju replike blokova. Spark SQL radi u JVM-u Spring Boot aplikacije sa dve lokalne niti (`local[2]`). Jedna sesija se kreira pri prvoj analizi i deli između zahteva do gašenja aplikacije. Zbog ograničenja memorije istovremeno se izvršava jedna analiza.
+
+1. Backend proverava parametre i čita zaglavlje preko Hadoop API-ja. Spark dobija punu putanju, na primer `hdfs://namenode:8020/energy/datasets/bdg2-bear-50.csv`.
+2. Spark čita CSV kao tekst, poredi prvih deset znakova vremenske oznake sa datumima i preoblikuje izabrane kolone u redove po zgradi pomoću `explode`. Ne konvertuje lokalne sate u vremensku zonu računara.
+3. Nakon uklanjanja okolnih razmaka prihvata nenegativne decimalne vrednosti sa najviše 12 cifara pre tačke i do 20 posle nje. Za svaku zgradu i sat zadržava jednu vrednost ako su minimum i maksimum jednaki.
+4. Spark grupiše preostale sate po zgradi i danu ili mesecu, sabira kWh i broji sate. Samo agregati prelaze u Java listu. Backend dodaje prazne periode i označava nepotpune rezultate.

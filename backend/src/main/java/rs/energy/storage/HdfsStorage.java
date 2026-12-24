@@ -45,6 +45,10 @@ public class HdfsStorage {
         return new Path(directory, id);
     }
 
+    public String qualifiedPath(String id) {
+        return path(id).makeQualified(uri, directory).toString();
+    }
+
     public List<Dataset> list() throws IOException {
         try (FileSystem fs = connect()) {
             if (!fs.exists(directory)) return List.of();

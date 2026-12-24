@@ -10,11 +10,32 @@ import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import java.io.*;
 import java.nio.charset.CharacterCodingException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import rs.energy.analytics.ConsumptionService;
 
 @RestControllerAdvice
 public class ApiErrors {
     private static final Logger log = LoggerFactory.getLogger(ApiErrors.class);
     public record ErrorMessage(String message) {}
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    ErrorMessage missingParameter(MissingServletRequestParameterException e) {
+        return new ErrorMessage("Nedostaje parametar " + e.getParameterName() + ".");
+    }
+
+    @ExceptionHandler(ConsumptionService.Busy.class)
+    @ResponseStatus(HttpStatus.TOO_MANY_REQUESTS)
+    ErrorMessage busy() {
+        return new ErrorMessage("Analiza je u toku. Pokušaj ponovo za nekoliko sekundi.");
+    }
+
+    @ExceptionHandler(ConsumptionService.Failed.class)
+    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+    ErrorMessage analysis(ConsumptionService.Failed e) {
+        log.error("Spark SQL", e);
+        return new ErrorMessage("Spark obrada nije uspela. Proveri dostupnost podataka i log backenda.");
+    }
 
     @ExceptionHandler(IllegalArgumentException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)

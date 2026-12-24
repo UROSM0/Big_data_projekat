@@ -3,4 +3,4 @@ RUN useradd --create-home hadoop
 WORKDIR /app
 COPY target/energy-backend-0.1.0.jar app.jar
 USER hadoop
-ENTRYPOINT ["java", "-Xmx768m", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-Xmx1536m", "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED", "-jar", "app.jar"]
