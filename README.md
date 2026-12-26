@@ -167,6 +167,53 @@ Otvori [Datoteke](http://127.0.0.1:5173/#datoteke). Vite prosleđuje zahteve sa 
 
 Početni datumi za `test-energy.csv` i `test-upload.csv` pokrivaju testni prelaz meseca. Za ostale nazive forma predlaže ceo period BDG2. Za sopstveni CSV izaberi odgovarajuće datume. Promena parametara uklanja stari rezultat dok ponovo ne klikneš **Uporedi**.
 
+## Eksperiment dostupnosti HDFS-a
+
+Cilj je proveriti da li klijent može da pročita identičan sadržaj dok je jedan od čvorova sa replikom zaustavljen. Potrebni su Docker Desktop, PowerShell 7.3 ili noviji (`pwsh`) i slobodan port 9870. Backend i frontend mogu biti ugašeni. Iz korena projekta pokreni
+
+```powershell
+docker compose up -d --build --wait --wait-timeout 150
+pwsh -NoProfile -File .\scripts\replication-test.ps1
+```
+
+Ako klaster već radi, dovoljna je druga komanda. Pokreći po jedan test. Sačekaj završnu poruku **OK**. Skripta obnavlja samo `/checks/phase8/rf1.bin` i `/checks/phase8/rf3.bin`. Putanje korisničkih CSV datoteka u `/energy/datasets` ostaju odvojene. Za vreme testa jedan DataNode privremeno nije dostupan celom klasteru.
+
+### Postupak za odbranu
+
+1. Skripta proverava Docker zdravlje, registraciju i sveže javljanje sva tri čvora preko NameNode JMX interfejsa. Čeka da NameNode izađe iz bezbednog režima.
+2. Za obe datoteke generiše isti niz od 1 MiB nultih bajtova. Svaka ima jedan blok. Pomoću `-setrep -w` čeka replikaciju, a sa `-du` meri logičku veličinu i broj bajtova sa replikama.
+3. Iz `fsck -files -blocks -locations` proverava broj živih replika i povezuje adrese blokova sa imenima kontejnera preko JMX-a. Upoređuje SHA-256 sadržaja pročitanog iz obe datoteke sa izvornim sadržajem.
+4. Zaustavlja jedan od potvrđenih vlasnika RF=3 bloka, pri čemu čvor sa jedinom RF=1 kopijom ostaje aktivan. Novi poziv `hdfs dfs -cat` čita RF=3 datoteku iz HDFS-a i prosleđuje bajtove u `sha256sum`. Dva ispisa `exited` potvrđuju da je kontejner zaustavljen pre i posle ovog čitanja. NameNode može još neko vreme prikazivati stari status čvora dok čeka sledeće javljanje.
+5. Blok `finally` pokreće isti kontejner čak i pri grešci čitanja. Skripta ponovo proverava zdravlje, javljanje i tri žive replike. Provera spremnosti klastera ima rok od 120 sekundi, a svaka komanda u NameNode kontejneru do 90 sekundi.
+
+### Izmereni rezultati
+
+U prvom pokretanju izmerene su sledeće veličine i lokacije.
+
+| Datoteka | Faktor | Logička veličina | Sa replikama | Lokacije |
+|---|---:|---:|---:|---|
+| rf1.bin | 1 | 1.048.576 B | 1.048.576 B | datanode3 |
+| rf3.bin | 3 | 1.048.576 B | 3.145.728 B | datanode1, datanode2, datanode3 |
+
+HDFS je za RF=3 prijavio tri puta više prostora za sadržaj. Ova mera ne uključuje sve režijske troškove Docker volumena i sistema datoteka. Zaustavljen je `datanode1`, na kome je bila replika bloka `blk_1073741830`. RF=3 datoteka je ostala čitljiva. Pre i tokom prekida dobijen je isti SHA-256.
+
+```text
+30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58
+```
+
+U drugom pokretanju jedina RF=1 kopija bila je na `datanode1`. Skripta je zaustavila `datanode2` sa replikom bloka `blk_1073741832`. Čitanje je ponovo uspelo sa istim SHA-256. U oba pokretanja nakon povratka čvora potvrđene su sve tri replike.
+
+ID bloka, adrese i izbor čvora mogu se promeniti između pokretanja. RF=1 služi za poređenje prostora. Test ne meri dostupnost RF=1 nakon gubitka njegove jedine replike. Simulira se prekid jednog DataNode procesa na istom fizičkom računaru. Otkaz računara ili jedinog NameNode-a prekida rad sistema.
+
+Ako se terminal prinudno zatvori ili se Docker ugasi tokom testa, pokreni Docker Desktop i proveri oporavak iz korena projekta.
+
+```powershell
+docker compose up -d --wait --wait-timeout 150
+docker compose ps
+docker compose exec -T namenode hdfs dfsadmin -report -live
+docker compose exec -T namenode hdfs fsck /checks/phase8/rf3.bin -files -blocks -locations
+```
+
 ## Priprema podataka BDG2
 
 Iz korena projekta u PowerShell-u pokreni sledeće komande. Potrebni su Node.js 22 i `curl.exe`. Dodatni npm paketi, Python i pokrenut Docker nisu potrebni.
